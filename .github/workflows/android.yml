@@ -46,3 +46,37 @@ jobs:
         with:
           name: obhod-android-apk
           path: obhod/android/app/build/outputs/apk/release/*.apk
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: obhod
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: obhod-android-apk
+          path: apk
+      - name: Эмулятор Android 15
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          IMG="system-images;android-35;google_apis;x86_64"
+          SM=$ANDROID_HOME/cmdline-tools/latest/bin
+          (yes || true) | $SM/sdkmanager --install "$IMG" emulator platform-tools > /dev/null
+          echo no | $SM/avdmanager create avd -n t -k "$IMG" -d pixel_6
+          nohup $ANDROID_HOME/emulator/emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back emulated > /tmp/emu.log 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          export PATH=$PATH:$ANDROID_HOME/platform-tools
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          sleep 15
+      - run: python3 -u scripts/emulator_check.py "$(ls ../apk/*x86_64*.apk)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: obhod/shots
