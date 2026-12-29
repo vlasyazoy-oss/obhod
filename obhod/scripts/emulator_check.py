@@ -94,6 +94,15 @@ def set_prefs(**kv):
     sh(f"chown -R {owner} {d}; chmod 771 {d}; chmod 660 {d}/obhod.xml; restorecon -R {d}")
 
 
+def tap_emblem():
+    for n in nodes():
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+        if n.get("clickable") == "true" and n.get("class") == "android.view.View" and x2 - x1 > 400:
+            sh(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+            return True
+    return False
+
+
 def start_app():
     sh(f"am start -W -n {PKG}/{CODE}.MainActivity")
     time.sleep(3)
@@ -127,12 +136,7 @@ sh("input keyevent BACK")
 time.sleep(1)
 tap("Home")
 
-emblem = next((n for n in nodes() if n.get("clickable") == "true" and not n.get("text") and n.get("class") == "android.view.View"
-               and int(re.findall(r"\d+", n.get("bounds"))[2]) - int(re.findall(r"\d+", n.get("bounds"))[0]) > 400), None)
-check("эмблема на месте", emblem is not None)
-if emblem is not None:
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", emblem.get("bounds")))
-    sh(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+check("эмблема на месте", tap_emblem())
 check("подключилось", wait_text("Connected", 25), texts())
 check("TUN поднят", "172.19.0.1" in sh("ip addr"))
 check("интернет через VPN", web())
@@ -195,10 +199,27 @@ sh("input keyevent BACK")
 time.sleep(1)
 tap("Paste key")
 print("  вставка из буфера:", texts()[-6:])
-sh(f"cmd statusbar click-tile {PKG}/{CODE}.ObhodTile")
+tap_emblem()
 check("VPN по ключу подключился", wait_text("Connected", 25), texts())
 check("интернет через ключ", web())
+with open("/tmp/ss.log", encoding="utf-8", errors="replace") as f:
+    served = [x for x in f if "inbound connection to" in x and ":80" in x]
+check("трафик дошёл до сервера ключа", any("example.com" in x or "cp.cloudflare" not in x for x in served), served[-3:])
 shot("12-vpn-key")
+tap_emblem()
+time.sleep(4)
+check("эмблема выключает VPN", "172.19.0.1" not in sh("ip addr"))
+
+# Плитка после принудительной остановки приложения: как у пользователя — открыть шторку и нажать
+sh(f"am force-stop {PKG}")
+time.sleep(2)
+sh("cmd statusbar expand-settings")
+time.sleep(4)
+sh(f"cmd statusbar click-tile {PKG}/{CODE}.ObhodTile")
+time.sleep(9)
+up = "172.19.0.1" in sh("ip addr")
+check("плитка работает после остановки приложения", up,
+      "" if up else sh("logcat -d | grep -iE 'obhod|TileService|TileLifecycle' | tail -25"))
 crash = [x for x in sh("logcat -d -b crash").splitlines() if x.strip()]
 check("без сбоев", not any(PKG in x for x in crash), "\n".join(crash[-30:]))
 print("НЕ ПРОШЛО:" if bad else "ВСЁ ПРОШЛО", bad)
