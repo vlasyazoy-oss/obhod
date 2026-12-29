@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Иначе инструменты Android кладут ключ и эмулятор в ~/.config/.android, а ищут в ~/.android
+  ANDROID_USER_HOME: /home/runner/.android
+  ANDROID_AVD_HOME: /home/runner/.android/avd
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -66,12 +71,13 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           IMG="system-images;android-35;google_apis;x86_64"
           SM=$ANDROID_HOME/cmdline-tools/latest/bin
+          mkdir -p "$ANDROID_AVD_HOME"
           (yes || true) | $SM/sdkmanager --install "$IMG" emulator platform-tools > /dev/null
           echo no | $SM/avdmanager create avd -n t -k "$IMG" -d pixel_6
           nohup $ANDROID_HOME/emulator/emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back emulated > /tmp/emu.log 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
           export PATH=$PATH:$ANDROID_HOME/platform-tools
-          timeout 300 adb wait-for-device
+          timeout 120 adb wait-for-device || { cat /tmp/emu.log; exit 1; }
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
           sleep 15
       - run: python3 -u scripts/emulator_check.py "$(ls ../apk/*x86_64*.apk)"
