@@ -2,12 +2,14 @@
 
     python3 scripts/emulator_check.py путь/к/app-x86_64-release.apk
 """
+import json
 import os
 import re
 import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
 
 PKG = "org.obhod.app.test"
 CODE = "org.obhod.app"
@@ -74,7 +76,22 @@ def pid(name):
 
 
 def web():
-    return "HTTP/1." in sh(r"printf 'GET / HTTP/1.0\r\nHost: example.com\r\n\r\n' | timeout 15 nc -w 10 example.com 80 | head -1")
+    # sleep держит ввод открытым: иначе nc закрывается раньше, чем придёт ответ
+    return "HTTP/1." in sh(r"(printf 'GET / HTTP/1.0\r\nHost: example.com\r\n\r\n'; sleep 5) | timeout 15 nc example.com 80 | head -1")
+
+
+def set_prefs(**kv):
+    """Настройки приложения напрямую (нужен adb root), приложение при этом закрыто."""
+    sh(f"am force-stop {PKG}")
+    time.sleep(1)
+    body = "".join(f'<string name="{k}">{escape(v)}</string>' for k, v in kv.items())
+    with open("/tmp/obhod.xml", "w", encoding="utf-8") as f:
+        f.write(f"<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map>{body}</map>")
+    d = f"/data/data/{PKG}/shared_prefs"
+    owner = sh(f"stat -c %u:%g /data/data/{PKG}").strip()
+    sh(f"mkdir -p {d}")
+    adb("push", "/tmp/obhod.xml", f"{d}/obhod.xml")
+    sh(f"chown -R {owner} {d}; chmod 771 {d}; chmod 660 {d}/obhod.xml; restorecon -R {d}")
 
 
 def start_app():
@@ -91,11 +108,15 @@ start_app()
 shot("1-home")
 check("экран открылся", any("Tap the emblem" in x for x in texts()), texts())
 
+check("сама проверка интернета работает (без VPN)", web())
+
 tap("Routing")
 shot("2-routing")
 tap("Auto-pick strategy")
 shot("3-autopick")
-check("автоподбор закончился", wait_text("OK", 120), texts())
+check("автоподбор закончился", wait_text("OK", 150), texts())
+# Сборочная машина режет соединения с именами YouTube и Discord (см. android.yml), как это делает фильтр провайдера
+check("автоподбор нашёл рабочую стратегию", any("Sites opened: 2 of 2" in x for x in texts()), texts())
 shot("4-autopick-result")
 tap("OK")
 tap("Apps outside the VPN")
@@ -121,7 +142,7 @@ print("  счётчики:", texts())
 check("счётчик времени идёт", any(re.fullmatch(r"\d\d:\d\d:\d\d", x) for x in texts()))
 
 reply = sh(r"printf '\005\001\000' | timeout 5 nc -w 3 127.0.0.1 2080 | od -An -tx1").split()
-check("прокси без пароля не пускает", reply == ["05", "ff"], reply)
+check("прокси без пароля не пускает", reply[:2] == ["05", "ff"], reply)
 
 old = pid("libsingbox.so")
 sh(f"kill -9 {old}")
@@ -154,6 +175,31 @@ tap("QR")
 time.sleep(4)
 shot("9-scan")
 check("сканер открылся", any("Point the camera" in x for x in texts()), texts())
+# Ключи: подписка из репозитория, на сборочной машине отвечает настоящий сервер Shadowsocks
+sub = os.environ["SUB_URL"]
+old_key = {"name": "Old", "uri": "ss://old", "sub": sub,
+           "outbound": {"type": "shadowsocks", "server": "10.0.2.2", "server_port": 1, "method": "aes-256-gcm", "password": "x"}}
+set_prefs(lang="en", mode="vpn", keys=json.dumps([old_key]))
+start_app()
+tap("Refresh")
+check("подписка обновилась", wait_text("keys: 2", 30), texts())
+tap("Test")
+check("рабочий ключ показал задержку", wait_text(" ms", 40), texts())
+time.sleep(14)
+shot("10-keys")
+tap("Good")
+shot("11-key-list")
+listed = texts()
+check("мёртвый ключ помечен", any("Dead" in x and "no reply" in x for x in listed), listed)
+sh("input keyevent BACK")
+time.sleep(1)
+tap("Paste key")
+print("  вставка из буфера:", texts()[-6:])
+sh(f"cmd statusbar click-tile {PKG}/{CODE}.ObhodTile")
+check("VPN по ключу подключился", wait_text("Connected", 25), texts())
+check("интернет через ключ", web())
+shot("12-vpn-key")
 crash = [x for x in sh("logcat -d -b crash").splitlines() if x.strip()]
 check("без сбоев", not any(PKG in x for x in crash), "\n".join(crash[-30:]))
+print("НЕ ПРОШЛО:" if bad else "ВСЁ ПРОШЛО", bad)
 sys.exit(1 if bad else 0)

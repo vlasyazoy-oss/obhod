@@ -51,6 +51,10 @@ jobs:
         with:
           name: obhod-android-apk
           path: obhod/android/app/build/outputs/apk/release/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obhod-test-phone
+          path: obhod/android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
 
   emulator:
     needs: build
@@ -80,9 +84,35 @@ jobs:
           timeout 120 adb wait-for-device || { cat /tmp/emu.log; exit 1; }
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
           sleep 15
-      - run: python3 -u scripts/emulator_check.py "$(ls ../apk/*x86_64*.apk)"
+      - name: Имитация блокировки и сервер для проверки ключей
+        run: |
+          for h in www.youtube.com discord.com; do
+            sudo iptables -I OUTPUT -p tcp --dport 443 -m string --algo bm --string "$h" -j REJECT --reject-with tcp-reset
+          done
+          curl -s -m 10 -o /dev/null https://discord.com/ && { echo "блокировка не работает"; exit 1; } || echo "discord.com заблокирован"
+          V=$(grep -oP '^SING_BOX = "\K[^"]+' scripts/setup_android.py)
+          curl -sfL "https://github.com/SagerNet/sing-box/releases/download/v$V/sing-box-$V-linux-amd64.tar.gz" | tar xz --strip-components=1 -C /tmp
+          echo '{"inbounds":[{"type":"shadowsocks","listen":"127.0.0.1","listen_port":8388,"method":"aes-256-gcm","password":"emulator-test"}],"outbounds":[{"type":"direct"}]}' > /tmp/ss.json
+          nohup /tmp/sing-box run -c /tmp/ss.json > /tmp/ss.log 2>&1 &
+      - env:
+          SUB_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/obhod/tests/data/emulator_subscription.txt
+        run: python3 -u scripts/emulator_check.py "$(ls ../apk/*x86_64*.apk)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: screenshots
           path: obhod/shots
+      - name: Скриншоты в журнал (уменьшенные)
+        if: always()
+        run: |
+          pip install -q --break-system-packages pillow
+          python3 - <<'PY'
+          import base64, glob, io, os
+          from PIL import Image
+          for f in sorted(glob.glob("shots/*.png")):
+              im = Image.open(f).convert("RGB")
+              im.thumbnail((480, 1100))
+              b = io.BytesIO()
+              im.save(b, "JPEG", quality=70)
+              print("SHOT", os.path.basename(f)[:-4], base64.b64encode(b.getvalue()).decode())
+          PY
