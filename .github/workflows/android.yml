@@ -95,7 +95,7 @@ jobs:
           echo '{"inbounds":[{"type":"shadowsocks","listen":"127.0.0.1","listen_port":8388,"method":"aes-256-gcm","password":"emulator-test"}],"outbounds":[{"type":"direct"}]}' > /tmp/ss.json
           nohup /tmp/sing-box run -c /tmp/ss.json > /tmp/ss.log 2>&1 &
       - env:
-          SUB_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/obhod/tests/data/emulator_subscription.txt
+          SUB_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/obhod/scripts/emulator_subscription.txt
         run: python3 -u scripts/emulator_check.py "$(ls ../apk/*x86_64*.apk)"
       - uses: actions/upload-artifact@v4
         if: always()
