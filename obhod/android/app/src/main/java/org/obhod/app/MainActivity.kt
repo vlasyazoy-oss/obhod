@@ -421,7 +421,7 @@ class MainActivity : Activity() {
             background = ripple(null, 22)
             setOnClickListener { closeSubpage() }
         }, LinearLayout.LayoutParams(dp(44), dp(44)))
-        head.addView(text(name, 24f).apply { setPadding(dp(12), 0, dp(12), 0) })
+        head.addView(text(name, 18f).apply { typeface = heading; setPadding(dp(12), 0, dp(12), 0) })
         page.addView(head)
         page.addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         pages.addView(page, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
