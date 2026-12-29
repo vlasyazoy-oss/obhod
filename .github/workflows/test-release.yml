@@ -1,0 +1,28 @@
+name: Test release
+
+on:
+  push:
+    branches: [feature/android-upgrade]
+    paths: [.github/workflows/test-release.yml]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: obhod-test-phone
+          run-id: 52572374255
+          github-token: ${{ github.token }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv app-arm64-v8a-release.apk obhod-0.6-test-android-arm64.apk
+          sha256sum *.apk
+          gh release create v0.6-test obhod-0.6-test-android-arm64.apk -R "$GITHUB_REPOSITORY" \
+            --target 03c6ecae172335575ea3e888de3b22af59fd6d55 --prerelease --latest=false --title "0.6 test (Android)" \
+            --notes "Пробная сборка Android-версии. Ставится рядом с обычным «Обходом» под именем «Обход тест» и не трогает его ключи. Подписана пробным ключом."
