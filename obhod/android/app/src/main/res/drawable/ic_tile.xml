@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Знак из эмблемы: тело с вогнутыми краями и две точки -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF" android:pathData="M1,6 L23,6 C16.5,7.5 16.5,16.5 23,18 L1,18 C7.5,16.5 7.5,7.5 1,6 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M1.4,12 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 Z M18.2,12 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 Z" />
+</vector>

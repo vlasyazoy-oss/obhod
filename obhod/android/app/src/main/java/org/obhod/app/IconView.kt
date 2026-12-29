@@ -11,7 +11,7 @@ import kotlin.math.sin
 
 /** Простые линейные иконки без библиотек: рисуются в квадрате 24×24, как Material Symbols. */
 class IconView(context: Context, private val kind: Kind, color: Int) : View(context) {
-    enum class Kind { POWER, ROUTE, GEAR, GLOBE, SWAP, TUNE, LAYERS, LOG, BATTERY, SHIELD, INFO, KEY, PASTE, TRASH, BACK }
+    enum class Kind { POWER, ROUTE, GEAR, GLOBE, SWAP, TUNE, LAYERS, LOG, BATTERY, SHIELD, INFO, KEY, PASTE, TRASH, BACK, QR, REFRESH, PING, WAND, APPS }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -107,6 +107,22 @@ class IconView(context: Context, private val kind: Kind, color: Int) : View(cont
                 c.drawPath(Path().apply { moveTo(6f, 6f); lineTo(7f, 21f); lineTo(17f, 21f); lineTo(18f, 6f) }, p)
                 c.drawPath(Path().apply { moveTo(9f, 6f); lineTo(9f, 3f); lineTo(15f, 3f); lineTo(15f, 6f) }, p)
             }
+            Kind.QR -> {
+                for ((x, y) in listOf(4f to 4f, 14f to 4f, 4f to 14f)) c.drawRoundRect(RectF(x, y, x + 6, y + 6), 1f, 1f, p)
+                c.drawPath(Path().apply { moveTo(14f, 14f); lineTo(14f, 17f); moveTo(17.5f, 14f); lineTo(20f, 14f); lineTo(20f, 16.5f)
+                    moveTo(14f, 20f); lineTo(17f, 20f); lineTo(17f, 17.5f); moveTo(20f, 20f); lineTo(20f, 20.1f) }, p)
+            }
+            Kind.REFRESH -> {
+                c.drawArc(RectF(4.5f, 4.5f, 19.5f, 19.5f), -20f, -300f, false, p)
+                c.drawPath(Path().apply { moveTo(20f, 4f); lineTo(20f, 9.5f); lineTo(14.5f, 9.5f) }, p)
+            }
+            Kind.PING -> for ((i, x) in listOf(4f, 9.3f, 14.6f, 20f).withIndex()) c.drawLine(x, 20f, x, 16f - i * 4f, p)
+            Kind.WAND -> {
+                c.drawLine(4f, 20f, 14f, 10f, p)
+                c.drawPath(Path().apply { moveTo(17f, 3f); lineTo(17f, 7f); moveTo(15f, 5f); lineTo(19f, 5f)
+                    moveTo(20f, 11f); lineTo(20f, 14f); moveTo(18.5f, 12.5f); lineTo(21.5f, 12.5f); moveTo(9f, 4f); lineTo(9f, 7f); moveTo(7.5f, 5.5f); lineTo(10.5f, 5.5f) }, p)
+            }
+            Kind.APPS -> for (x in listOf(4f, 14f)) for (y in listOf(4f, 14f)) c.drawRoundRect(RectF(x, y, x + 6, y + 6), 1.5f, 1.5f, p)
             Kind.BACK -> c.drawPath(Path().apply { moveTo(20f, 12f); lineTo(4f, 12f); moveTo(10f, 6f); lineTo(4f, 12f); lineTo(10f, 18f) }, p)
         }
         c.restore()

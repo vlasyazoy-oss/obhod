@@ -34,6 +34,11 @@ class Store(private val context: Context) {
         get() = prefs.getInt("selected_key", 0)
         set(v) = prefs.edit().putInt("selected_key", v).apply()
 
+    /** Пакеты приложений, которые ходят в сеть мимо VPN. */
+    var bypassApps: Set<String>
+        get() = prefs.getStringSet("bypass_apps", emptySet())!!.toSet()
+        set(v) = prefs.edit().putStringSet("bypass_apps", v).apply()
+
     var dpiAll: Boolean
         get() = prefs.getBoolean("dpi_all", false)
         set(v) = prefs.edit().putBoolean("dpi_all", v).apply()
@@ -62,18 +67,72 @@ class Store(private val context: Context) {
         return (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.getString("id") == wanted } ?: list.getJSONObject(0)
     }
 
-    fun addKeys(found: List<Keys.Key>) {
-        val arr = keys
-        val first = arr.length()
-        found.forEach { arr.put(JSONObject().put("name", it.name).put("uri", it.uri).put("outbound", it.outbound)) }
-        keys = arr
-        if (found.isNotEmpty()) selectedKey = first
+    /** Добавляет новые ключи и выбирает первый из найденных. Возвращает, сколько ключей оказались новыми. */
+    fun addKeys(found: List<Keys.Key>, sub: String = ""): Int {
+        val r = KeyList.add(keys, found, sub)
+        keys = r.keys
+        if (found.isNotEmpty()) selectedKey = r.selected
+        return r.added
     }
+
+    /** Заменяет ключи подписки свежими; выбранный ключ остаётся выбранным, если он ещё есть. */
+    fun replaceSub(sub: String, found: List<Keys.Key>) {
+        val r = KeyList.replaceSub(keys, selectedKey, sub, found)
+        keys = r.keys
+        selectedKey = r.selected
+    }
+
+    fun subs(): List<String> = keys.let { k -> (0 until k.length()).map { k.getJSONObject(it).optString("sub") } }.filter { it.isNotEmpty() }.distinct()
 
     fun deleteKey(index: Int) {
         val arr = keys
-        if (index in 0 until arr.length()) arr.remove(index)
+        if (index !in 0 until arr.length()) return
+        arr.remove(index)
+        val sel = selectedKey
         keys = arr
-        selectedKey = 0
+        selectedKey = if (index < sel) sel - 1 else sel.coerceAtMost((arr.length() - 1).coerceAtLeast(0))
+    }
+}
+
+/** Операции со списком ключей без Android, чтобы их проверяли тесты. */
+object KeyList {
+    class Result(val keys: JSONArray, val selected: Int, val added: Int)
+
+    private fun items(a: JSONArray) = (0 until a.length()).map { a.getJSONObject(it) }
+
+    /** Один и тот же ключ — одна ссылка без имени; у ключей из JSON ссылки нет, сравниваем outbound. */
+    private fun id(uri: String, outbound: JSONObject) = uri.substringBefore('#').ifEmpty { outbound.toString() }
+    private fun id(o: JSONObject) = id(o.optString("uri"), o.getJSONObject("outbound"))
+    private fun json(k: Keys.Key, sub: String) = JSONObject().put("name", k.name).put("uri", k.uri).put("outbound", k.outbound).put("sub", sub)
+
+    fun add(keys: JSONArray, found: List<Keys.Key>, sub: String): Result {
+        val list = items(keys).toMutableList()
+        var selected = 0
+        var added = 0
+        found.forEachIndexed { n, k ->
+            var i = list.indexOfFirst { id(it) == id(k.uri, k.outbound) }
+            if (i < 0) {
+                list += json(k, sub)
+                i = list.size - 1
+                added++
+            } else if (sub.isNotEmpty()) {
+                list[i] = json(k, sub)
+            }
+            if (n == 0) selected = i
+        }
+        return Result(JSONArray(list), selected, added)
+    }
+
+    fun replaceSub(keys: JSONArray, selected: Int, sub: String, found: List<Keys.Key>): Result {
+        val old = items(keys)
+        val chosen = old.getOrNull(selected)
+        val fresh = found.distinctBy { id(it.uri, it.outbound) }.map { json(it, sub) }
+        val at = old.indexOfFirst { it.optString("sub") == sub }.let { if (it < 0) old.size else it }
+        val freshIds = fresh.map { id(it) }.toSet()
+        fun keep(o: JSONObject) = o.optString("sub") != sub && id(o) !in freshIds
+        val list = old.take(at).filter(::keep) + fresh + old.drop(at).filter(::keep)
+        val i = chosen?.let { c -> list.indexOfFirst { id(it) == id(c) }.takeIf { it >= 0 }
+            ?: list.indexOfFirst { it.optString("name") == c.optString("name") } } ?: 0
+        return Result(JSONArray(list), i.coerceAtLeast(0), fresh.count { f -> old.none { id(it) == id(f) } })
     }
 }

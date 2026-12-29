@@ -27,7 +27,7 @@ object Config {
     private fun strings(region: JSONObject, field: String): JSONArray = region.optJSONArray(field) ?: JSONArray()
 
     fun build(region: JSONObject, mode: String, proxyOutbound: JSONObject?, dpiAll: Boolean = false,
-              logLevel: String = "info"): JSONObject {
+              logLevel: String = "info", auth: ProxyAuth? = null): JSONObject {
         if (mode !in MODES) throw ConfigError("неизвестный режим $mode")
         val usesProxy = mode == "vpn" || mode == "hybrid"
         val usesDpi = mode == "dpi" || mode == "hybrid"
@@ -40,7 +40,7 @@ object Config {
         val domestic = strings(region, "domestic_suffixes")
         val dpiDomains = strings(region, "dpi_domains")
         val proxyDomains = strings(region, "proxy_domains")
-        val doh = region.optString("doh").takeIf { it.isNotEmpty() && it != "null" }
+        val doh = doh(region)
 
         // В Android у отдельного бинарника sing-box нет системного резолвера (/etc/resolv.conf), поэтому «local» — обычный UDP
         val servers = JSONArray()
@@ -61,10 +61,7 @@ object Config {
                 .put("server_port", DPI_PORT).put("version", "5"))
         }
         if (usesProxy) {
-            val ob = JSONObject(proxyOutbound.toString()).put("tag", "proxy")
-            val tls = ob.optJSONObject("tls")
-            if (region.optBoolean("proxy_tls_fragment") && tls != null && !tls.has("reality")) tls.put("fragment", true)
-            outbounds.put(ob)
+            outbounds.put(proxyOutbound(region, proxyOutbound!!, "proxy"))
         }
 
         val rules = JSONArray()
@@ -84,7 +81,7 @@ object Config {
             rules.put(if (dpiAll) JSONObject().put("network", "tcp").put("outbound", "dpi") else match().put("outbound", "dpi"))
         }
 
-        val inbound = JSONObject().put("type", "mixed").put("tag", "mixed-in").put("listen", "127.0.0.1").put("listen_port", MIXED_PORT)
+        val inbound = mixedInbound("mixed-in", MIXED_PORT, auth)
         return JSONObject()
             .put("log", JSONObject().put("level", logLevel).put("timestamp", true))
             .put("dns", dns)
@@ -96,20 +93,37 @@ object Config {
                 .put("default_domain_resolver", JSONObject().put("server", directResolver)))
     }
 
+    fun doh(region: JSONObject): String? = region.optString("doh").takeIf { it.isNotEmpty() && it != "null" }
+
+    /** Копия outbound ключа с поправками региона; исходный не меняется. */
+    fun proxyOutbound(region: JSONObject, outbound: JSONObject, tag: String): JSONObject {
+        val ob = JSONObject(outbound.toString()).put("tag", tag)
+        val tls = ob.optJSONObject("tls")
+        if (region.optBoolean("proxy_tls_fragment") && tls != null && !tls.has("reality")) tls.put("fragment", true)
+        return ob
+    }
+
+    /** Локальный вход. Без пароля им могло бы пользоваться любое приложение телефона и узнать адрес сервера. */
+    fun mixedInbound(tag: String, port: Int, auth: ProxyAuth?): JSONObject {
+        val o = JSONObject().put("type", "mixed").put("tag", tag).put("listen", "127.0.0.1").put("listen_port", port)
+        if (auth != null) o.put("users", JSONArray().put(JSONObject().put("username", auth.user).put("password", auth.password)))
+        return o
+    }
+
     fun byedpiArgs(strategy: JSONObject, port: Int = DPI_PORT): List<String> {
         val args = strategy.getJSONArray("args")
         return listOf("--ip", "127.0.0.1", "--port", port.toString()) + (0 until args.length()).map { args.getString(it) }
     }
 
     /** Конфиг hev-socks5-tunnel: TUN → SOCKS5 sing-box, UDP тоже (через UDP ASSOCIATE). */
-    fun tunnelYaml(mtu: Int = 8500) = """
+    fun tunnelYaml(mtu: Int = 8500, auth: ProxyAuth? = null) = """
         |tunnel:
         |  mtu: $mtu
         |  ipv4: 172.19.0.1
         |socks5:
         |  address: 127.0.0.1
         |  port: $MIXED_PORT
-        |  udp: 'udp'
+        |  udp: 'udp'${auth?.let { "\n|  username: '${it.user}'\n|  password: '${it.password}'" } ?: ""}
         |misc:
         |  task-stack-size: 81920
         |""".trimMargin()

@@ -15,21 +15,24 @@ import android.graphics.drawable.RippleDrawable
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
+import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * Три вкладки внизу, как у Hiddify: «Маршрутизация», «Главная», «Настройки».
@@ -50,6 +53,18 @@ class MainActivity : Activity() {
     private lateinit var modeValue: TextView
     private lateinit var strategyValue: TextView
     private lateinit var dpiAll: Switch
+    private lateinit var keyTools: LinearLayout
+    private lateinit var refreshPill: View
+    private lateinit var pingLabel: TextView
+    private lateinit var stats: LinearLayout
+    private lateinit var statTime: TextView
+    private lateinit var statDown: TextView
+    private lateinit var statUp: TextView
+    private lateinit var appsValue: TextView
+    private var appsBefore: Set<String>? = null // что было выбрано при открытии списка приложений
+    private val ticker = object : Runnable {
+        override fun run() { drawStats(); stats.postDelayed(this, 1000) }
+    }
     private var logView: TextView? = null
     private var refreshing = false
 
@@ -74,9 +89,11 @@ class MainActivity : Activity() {
         Status.listener = { refresh() }
         Log.listener = { line -> logView?.let { it.append((if (it.text.isEmpty()) "" else "\n") + line) } }
         refresh()
+        stats.post(ticker)
     }
 
     override fun onPause() {
+        stats.removeCallbacks(ticker)
         Status.listener = null
         Log.listener = null
         super.onPause()
@@ -108,7 +125,9 @@ class MainActivity : Activity() {
         tabs.clear()
         subpage = null
         logView = null
+        if (::stats.isInitialized) stats.removeCallbacks(ticker)
         setContentView(buildUi())
+        stats.post(ticker)
         window.decorView.layoutDirection = if (I18n.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         select(current)
     }
@@ -134,7 +153,9 @@ class MainActivity : Activity() {
         setPadding(dp(padH), dp(padV), dp(padH), dp(padV))
     }
 
-    private fun title(s: String) = text(s, 26f).apply { setPadding(dp(20), dp(18), dp(20), dp(10)) }
+    private val heading: Typeface by lazy { resources.getFont(R.font.unbounded_bold) }
+
+    private fun title(s: String) = text(s, 22f).apply { typeface = heading; setPadding(dp(20), dp(18), dp(20), dp(10)) }
 
     private fun row(icon: IconView.Kind, title: String, subtitle: String? = null, trailing: View? = null,
                     onClick: (() -> Unit)? = null): Pair<LinearLayout, TextView?> {
@@ -274,7 +295,7 @@ class MainActivity : Activity() {
 
     private fun homePage(): View {
         val col = vertical(16, 8)
-        col.addView(text(t("app_name"), 22f, FG, bold = true).apply { setPadding(dp(4), dp(8), 0, dp(10)) })
+        col.addView(text(t("app_name"), 22f).apply { typeface = heading; setPadding(dp(4), dp(8), 0, dp(10)) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -295,9 +316,21 @@ class MainActivity : Activity() {
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, dp(6)) }
         actions.addView(pill(IconView.Kind.PASTE, t("paste"), ACCENT) { pasteKey() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        actions.addView(pill(IconView.Kind.QR, t("scan_qr"), CARD) {
+            @Suppress("DEPRECATION") startActivityForResult(Intent(this, ScanActivity::class.java), REQUEST_SCAN)
+        }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(44)).apply { marginStart = dp(10) })
         actions.addView(pill(IconView.Kind.TRASH, t("delete"), CARD) { deleteKey() },
             LinearLayout.LayoutParams(WRAP_CONTENT, dp(44)).apply { marginStart = dp(10) })
         col.addView(actions)
+
+        // Обновление подписок и проверка ключей: видны, только когда есть что обновлять и проверять
+        keyTools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, dp(6)) }
+        refreshPill = pill(IconView.Kind.REFRESH, t("refresh"), CARD) { refreshSubs() }
+        keyTools.addView(refreshPill, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(10) })
+        val ping = pill(IconView.Kind.PING, t("ping"), CARD) { pingKeys() }
+        pingLabel = ping.getChildAt(1) as TextView
+        keyTools.addView(ping, LinearLayout.LayoutParams(0, dp(44), 1f))
+        col.addView(keyTools)
 
         emblem = EmblemView(this).apply { setOnClickListener { toggle() } }
         col.addView(emblem, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18) })
@@ -307,6 +340,25 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(12), dp(8), dp(12))
         }
         col.addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        stats = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(CARD, 16)
+            visibility = View.GONE
+        }
+        fun stat(label: String) = text("", 14f, FG, bold = true).also { value ->
+            value.fontFeatureSettings = "tnum" // цифры одной ширины, чтобы текст не прыгал каждую секунду
+            value.textDirection = View.TEXT_DIRECTION_LTR
+            val box = vertical()
+            box.addView(text(label, 12f, MUTED))
+            box.addView(value)
+            stats.addView(box, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        statTime = stat(t("time"))
+        statDown = stat("↓ " + t("download"))
+        statUp = stat("↑ " + t("upload"))
+        col.addView(stats, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(12) })
         return scroll(col)
     }
 
@@ -332,8 +384,12 @@ class MainActivity : Activity() {
         val (r3, v3) = row(IconView.Kind.TUNE, t("strategy"), "", onClick = { pickStrategy() })
         strategyValue = v3!!
         col.addView(r3)
+        col.addView(row(IconView.Kind.WAND, t("auto_pick"), t("auto_pick_sub")) { autoPick() }.first)
         dpiAll = switch(store.dpiAll) { store.dpiAll = it; changed() }
         col.addView(row(IconView.Kind.LAYERS, t("dpi_all"), t("dpi_all_sub"), dpiAll).first)
+        val (r4, v4) = row(IconView.Kind.APPS, t("apps"), "", onClick = { openApps() })
+        appsValue = v4!!
+        col.addView(r4)
         col.addView(row(IconView.Kind.SHIELD, t("lan"), t("lan_sub")).first)
         return scroll(col)
     }
@@ -376,6 +432,61 @@ class MainActivity : Activity() {
         subpage?.let { pages.removeView(it) }
         subpage = null
         logView = null
+        appsBefore?.let { before ->
+            appsBefore = null
+            if (before != store.bypassApps) changed() // одно переподключение на весь список, а не на каждый переключатель
+        }
+    }
+
+    private class AppItem(val pkg: String, val label: String, val icon: android.graphics.drawable.Drawable)
+
+    private fun openApps() {
+        val box = vertical()
+        box.addView(text(t("apps_hint"), 14f, MUTED).apply { setPadding(dp(20), 0, dp(20), dp(10)) })
+        val wait = text(t("loading"), 15f, MUTED).apply { setPadding(dp(20), dp(10), dp(20), 0) }
+        box.addView(wait)
+        openSubpage(t("apps"), box)
+        appsBefore = store.bypassApps
+        Thread {
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val chosen = store.bypassApps
+            val apps = packageManager.queryIntentActivities(launcher, 0).map { it.activityInfo.applicationInfo }
+                .distinctBy { it.packageName }.filter { it.packageName != packageName }
+                .map { AppItem(it.packageName, it.loadLabel(packageManager).toString(), it.loadIcon(packageManager)) }
+                .sortedWith(compareBy<AppItem> { it.pkg !in chosen }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                box.removeView(wait)
+                val list = ListView(this).apply { divider = null; adapter = AppsAdapter(apps) }
+                box.addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            }
+        }.start()
+    }
+
+    private inner class AppsAdapter(private val apps: List<AppItem>) : BaseAdapter() {
+        override fun getCount() = apps.size
+        override fun getItem(i: Int) = apps[i]
+        override fun getItemId(i: Int) = i.toLong()
+        override fun getView(i: Int, old: View?, parent: ViewGroup): View {
+            val app = apps[i]
+            val r = old as? LinearLayout ?: LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(20), dp(10), dp(20), dp(10))
+                addView(ImageView(context), LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(16) })
+                addView(text("", 16f).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(switch(false) {})
+            }
+            (r.getChildAt(0) as ImageView).setImageDrawable(app.icon)
+            (r.getChildAt(1) as TextView).text = app.label
+            val sw = r.getChildAt(2) as Switch
+            sw.setOnCheckedChangeListener(null) // строка переиспользуется: сначала снять слушателя прошлого приложения
+            sw.isChecked = app.pkg in store.bypassApps
+            sw.contentDescription = app.label
+            sw.setOnCheckedChangeListener { _, on -> store.bypassApps = if (on) store.bypassApps + app.pkg else store.bypassApps - app.pkg }
+            r.setOnClickListener { sw.toggle() }
+            return r
+        }
     }
 
     private fun openLog() {
@@ -450,7 +561,9 @@ class MainActivity : Activity() {
         val keys = store.keys
         if (keys.length() == 0) { pasteKey(); return }
         val items = (0 until keys.length()).map { keys.getJSONObject(it) }
-        sheet(t("key_title"), items.map { "${it.getString("name")}  ·  ${it.getJSONObject("outbound").getString("type")}" }, store.selectedKey) {
+        sheet(t("key_title"), items.map {
+            "${it.getString("name")}  ·  ${it.getJSONObject("outbound").getString("type")}" + pingText(it)
+        }, store.selectedKey) {
             store.selectedKey = it
             changed()
         }
@@ -464,7 +577,108 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun pingText(key: JSONObject): String = when (val ms = Ping.results[Ping.id(key)]) {
+        null -> ""
+        Ping.FAILED -> "  ·  " + t("ping_failed")
+        else -> "  ·  " + t("ms", ms)
+    }
+
+    private fun pingKeys() {
+        if (Ping.running) return
+        val keys = store.keys
+        val region = store.currentRegion()
+        pingLabel.text = t("pinging")
+        Thread {
+            runCatching { Ping.run(applicationContext, region, keys) { runOnUiThread { if (!isDestroyed) refresh() } } }
+                .onFailure { Log.write("ошибка", "проверка ключей: ${it.message}") }
+        }.start()
+    }
+
+    private fun refreshSubs() {
+        status.text = t("sub_loading")
+        Thread {
+            var count = 0
+            var error: String? = null
+            for (sub in store.subs()) {
+                try {
+                    val found = Subscription.download(sub, versionName())
+                    if (found.isEmpty()) throw java.io.IOException(t("sub_empty")) // пустой ответ не стирает рабочие ключи
+                    count += found.size
+                    runOnUiThread { store.replaceSub(sub, found) }
+                } catch (e: Exception) {
+                    Log.write("ошибка", "подписка не обновилась: ${e.message}")
+                    error = e.message ?: e.toString()
+                }
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                changed()
+                status.text = error?.let { t("sub_failed", it) } ?: t("sub_updated", count)
+            }
+        }.start()
+    }
+
+    // ---------- автоподбор ----------
+    private fun autoPick() {
+        val region = store.currentRegion()
+        val code = store.regionCode()
+        if (region.getJSONArray("strategies").length() == 0) { message(t("auto_pick"), t("strategy_none")); return }
+        val job = AutoPick(applicationContext, region)
+        val (dialog, line) = message(t("auto_pick"), t("auto_pick_start"), t("cancel")) { job.cancelled = true }
+        Thread {
+            val r = runCatching {
+                job.run { i, n, name -> runOnUiThread { line.text = t("auto_pick_step", i, n, I18n.strategy(name)) } }
+            }.getOrElse { Log.write("ошибка", "автоподбор: ${it.message}"); AutoPick.Result.NothingWorks }
+            runOnUiThread {
+                if (isDestroyed || job.cancelled) return@runOnUiThread
+                dialog.dismiss()
+                if (r is AutoPick.Result.Found) {
+                    store.setStrategyId(code, r.strategy.getString("id"))
+                    changed()
+                }
+                message(t("auto_pick"), when (r) {
+                    is AutoPick.Result.Found -> t("auto_pick_found", I18n.strategy(r.strategy.getString("name")), r.opened, r.total)
+                    AutoPick.Result.NotBlocked -> t("auto_pick_open")
+                    else -> t("auto_pick_none")
+                })
+            }
+        }.start()
+    }
+
+    /** Окно с текстом и одной кнопкой; текст можно менять, пока окно открыто. */
+    private fun message(title: String, body: String, button: String = t("ok"), onClose: () -> Unit = {}): Pair<Dialog, TextView> {
+        val d = Dialog(this)
+        val box = vertical(24, 20).apply { background = rounded(SHEET, 24) }
+        box.addView(text(title, 20f, FG, bold = true))
+        val line = text(body, 15f, MUTED).apply { setPadding(0, dp(12), 0, dp(12)); minLines = 2 }
+        box.addView(line)
+        box.addView(text(button, 15f, ACCENT_TEXT, bold = true).apply {
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            background = ripple(null, 20)
+            setOnClickListener { onClose(); d.dismiss() }
+        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { gravity = Gravity.END })
+        d.setContentView(box)
+        d.setCanceledOnTouchOutside(false)
+        d.setOnCancelListener { onClose() }
+        d.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout((resources.displayMetrics.widthPixels * 0.9).toInt(), WRAP_CONTENT)
+            decorView.layoutDirection = if (I18n.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        }
+        d.show()
+        return d to line
+    }
+
     // ---------- обновление ----------
+    private fun drawStats() {
+        val on = Status.state == Status.State.CONNECTED && Status.since > 0
+        stats.visibility = if (on) View.VISIBLE else View.GONE
+        if (!on) return
+        statTime.text = Traffic.clock(SystemClock.elapsedRealtime() - Status.since)
+        statDown.text = "${Traffic.format(Traffic.downSpeed)}/s\n${Traffic.format(Traffic.down)}"
+        statUp.text = "${Traffic.format(Traffic.upSpeed)}/s\n${Traffic.format(Traffic.up)}"
+    }
+
     private fun refresh() {
         if (!::status.isInitialized) return
         refreshing = true
@@ -477,7 +691,12 @@ class MainActivity : Activity() {
         keyName.text = key?.getString("name") ?: t("no_key")
         keyInfo.text = if (key == null) t("no_key_hint")
         else "${key.getJSONObject("outbound").getString("type")} · ${key.getJSONObject("outbound").optString("server")}" +
-            if (count > 1) " · " + t("more", count - 1) else ""
+            (if (count > 1) " · " + t("more", count - 1) else "") + pingText(key).replace("  ", " ")
+        keyTools.visibility = if (count > 0) View.VISIBLE else View.GONE
+        refreshPill.visibility = if (store.subs().isNotEmpty()) View.VISIBLE else View.GONE
+        pingLabel.text = t(if (Ping.running) "pinging" else "ping")
+        appsValue.text = store.bypassApps.size.let { if (it == 0) t("apps_sub_none") else t("apps_sub", it) }
+        drawStats()
 
         val note = if (r.optString("dpi_note").isNotEmpty()) "\n" + t("note_$code") else ""
         regionValue.text = regionLabel(store.region) + note
@@ -505,7 +724,7 @@ class MainActivity : Activity() {
         refresh()
         if (Status.state == Status.State.CONNECTED) {
             Log.write("obhod", "настройки изменились — переподключаюсь")
-            startService(Intent(this, ObhodVpnService::class.java))
+            ObhodVpnService.start(this)
         }
     }
 
@@ -517,41 +736,43 @@ class MainActivity : Activity() {
             status.text = t("clipboard_empty")
             return
         }
-        if (text.startsWith("http://") || text.startsWith("https://")) {
+        importText(text)
+    }
+
+    /** Текст из буфера или QR: ключ, несколько ключей, base64-подписка, JSON или ссылка на подписку. */
+    private fun importText(text: String) {
+        if (Subscription.isUrl(text)) {
             Log.write("obhod", "скачиваю подписку…")
             status.text = t("sub_loading")
             Thread {
                 try {
-                    val conn = URL(text).openConnection() as HttpURLConnection
-                    conn.setRequestProperty("User-Agent", "obhod/0.1")
-                    conn.connectTimeout = 15000
-                    conn.readTimeout = 15000
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    runOnUiThread { addKeys(body) }
+                    val found = Subscription.download(text, versionName())
+                    runOnUiThread { if (!isDestroyed) addKeys(found, text) }
                 } catch (e: Exception) {
                     Log.write("ошибка", "подписка не скачалась: ${e.message}")
                     runOnUiThread { status.text = t("sub_failed", e.message ?: "") }
                 }
             }.start()
         } else {
-            addKeys(text)
+            val (found, errors) = Keys.parseMany(text)
+            errors.forEach { Log.write("obhod", "не разобрал ключ: $it") }
+            addKeys(found, "")
         }
     }
 
-    private fun addKeys(text: String) {
-        val (found, errors) = Keys.parseMany(text)
-        errors.forEach { Log.write("obhod", "не разобрал ключ: $it") }
-        store.addKeys(found)
-        if (found.isNotEmpty()) Log.write("obhod", "добавлено ключей: ${found.size}")
+    private fun addKeys(found: List<Keys.Key>, sub: String) {
+        if (found.isEmpty()) { status.text = t("no_keys_text"); return }
+        val added = store.addKeys(found, sub)
+        Log.write("obhod", "новых ключей: $added из ${found.size}")
         changed()
-        if (found.isEmpty()) status.text = t("no_keys_found")
+        if (added == 0) status.text = t("keys_known")
     }
 
     // ---------- подключение ----------
     private fun toggle() {
         when (Status.state) {
             Status.State.CONNECTED, Status.State.CONNECTING ->
-                startService(Intent(this, ObhodVpnService::class.java).setAction(ObhodVpnService.ACTION_STOP))
+                ObhodVpnService.stop(this)
             else -> {
                 val ask = VpnService.prepare(this) // системный запрос разрешения на VPN, один раз
                 if (ask != null) startActivityForResult(ask, REQUEST_VPN) else startVpn()
@@ -561,12 +782,13 @@ class MainActivity : Activity() {
 
     private fun startVpn() {
         Status.set(Status.State.CONNECTING)
-        startForegroundService(Intent(this, ObhodVpnService::class.java))
+        ObhodVpnService.start(this)
     }
 
     @Deprecated("Activity API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_SCAN && resultCode == RESULT_OK) data?.getStringExtra(ScanActivity.TEXT)?.let { importText(it.trim()) }
         if (requestCode == REQUEST_VPN) {
             if (resultCode == RESULT_OK) startVpn() else Log.write("obhod", "разрешение на VPN не дано")
         }
@@ -574,6 +796,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_VPN = 1
+        private const val REQUEST_SCAN = 3
         val BG = Color.parseColor("#16151b")
         val NAV = Color.parseColor("#1d1b23")
         val CARD = Color.parseColor("#221f29")

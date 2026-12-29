@@ -16,8 +16,8 @@ jobs:
       run:
         working-directory: obhod
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -28,9 +28,20 @@ jobs:
         env:
           LOCALAPPDATA: ${{ runner.temp }}
         run: python3 scripts/setup_android.py --engines
+      - name: Один и тот же ключ пробных сборок, чтобы новая вставала поверх прошлой
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
       - name: Тесты и сборка
         working-directory: obhod/android
-        run: gradle --no-daemon testDebugUnitTest assembleRelease
+        # testBuild: имя пакета org.obhod.app.test, ставится рядом с обычным «Обходом»
+        run: gradle --no-daemon testDebugUnitTest assembleRelease -PtestBuild
+      - name: Настоящий sing-box принимает конфиги
+        run: |
+          V=$(grep -oP '^SING_BOX = "\K[^"]+' scripts/setup_android.py)
+          curl -sfL "https://github.com/SagerNet/sing-box/releases/download/v$V/sing-box-$V-linux-amd64.tar.gz" | tar xz --strip-components=1
+          for f in android/app/build/singbox-*/*.json; do echo "$f"; ./sing-box check -c "$f"; done
       - uses: actions/upload-artifact@v4
         with:
           name: obhod-android-apk

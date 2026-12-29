@@ -190,7 +190,13 @@ object Keys {
     /** Ключи из текста: по одному в строке, base64-подписка или JSON sing-box. */
     fun parseMany(textIn: String): Pair<List<Key>, List<String>> {
         var text = textIn.trim()
-        if (text.startsWith("{")) return fromSingBoxJson(text) to emptyList()
+        if (text.startsWith("{")) {
+            return try {
+                fromSingBoxJson(text) to emptyList()
+            } catch (e: Exception) { // обрезанный или чужой JSON раньше ронял приложение
+                emptyList<Key>() to listOf("JSON не похож на конфиг sing-box: ${e.message}")
+            }
+        }
         if ("://" !in text) {
             text = try {
                 b64(text)

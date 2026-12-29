@@ -11,6 +11,7 @@ class ObhodApp : Application() {
     override fun onCreate() {
         super.onCreate()
         I18n.lang = Store(this).lang
+        Status.app = this
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
             runCatching {

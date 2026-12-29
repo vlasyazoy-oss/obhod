@@ -12,6 +12,9 @@ val copyRegions by tasks.registering(Copy::class) {
     into(sharedAssets)
 }
 
+// gradle assembleRelease -PtestBuild — пробная сборка: ставится рядом с обычным приложением и не трогает его ключи
+val testBuild = providers.gradleProperty("testBuild").isPresent
+
 android {
     namespace = "org.obhod.app"
     compileSdk = 35
@@ -20,8 +23,8 @@ android {
         applicationId = "org.obhod.app"
         minSdk = 29 // hev-socks5-tunnel.aar требует Android 10+
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4"
+        versionCode = 6
+        versionName = "0.6"
     }
 
     // Отдельный APK на архитектуру: sing-box весит ~27 МБ на каждую, общий APK вышел бы вдвое больше
@@ -50,8 +53,16 @@ android {
     }
 
     buildTypes {
+        debug { resValue("string", "app_name", "Обход") }
         release {
             isMinifyEnabled = true
+            if (testBuild) {
+                applicationIdSuffix = ".test"
+                versionNameSuffix = "-test"
+                resValue("string", "app_name", "Обход тест")
+            } else {
+                resValue("string", "app_name", "Обход")
+            }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
@@ -74,6 +85,7 @@ tasks.named("preBuild") { dependsOn(copyRegions) }
 
 dependencies {
     implementation(files("libs/hev-socks5-tunnel.aar"))
+    implementation("com.google.zxing:core:3.5.3") // распознавание QR, чистая Java
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303") // в unit-тестах android.jar отдаёт заглушки org.json
 }

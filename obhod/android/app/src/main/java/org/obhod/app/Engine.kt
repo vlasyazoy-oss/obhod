@@ -11,7 +11,7 @@ import java.util.ArrayDeque
  * sing-box и ByeDPI как отдельные процессы. Бинарники лежат в APK как libsingbox.so и libbyedpi.so:
  * запускать исполняемые файлы Android разрешает только из nativeLibraryDir.
  */
-class Engine(private val context: Context) {
+class Engine(private val context: Context, private val onDied: (String) -> Unit = {}) {
     class EngineError(message: String) : RuntimeException(message)
 
     private val procs = linkedMapOf<String, Process>()
@@ -34,6 +34,13 @@ class Engine(private val context: Context) {
             stop()
             throw EngineError("движок завершился сразу после запуска: ${dead.joinToString()} (подробности в журнале)")
         }
+        // Дальше следим за каждым движком: раньше приложение писало «Подключено», даже когда sing-box уже упал
+        for ((name, p) in procs) {
+            Thread {
+                runCatching { p.waitFor() }
+                if (synchronized(procs) { procs[name] === p }) onDied(name) // из stop() процесс уже убран из списка
+            }.apply { isDaemon = true; start() }
+        }
     }
 
     private fun spawn(cmd: List<String>, source: String): Process {
@@ -44,7 +51,7 @@ class Engine(private val context: Context) {
 
     fun stop() {
         for (name in listOf("sing-box", "byedpi")) {
-            procs.remove(name)?.let { p ->
+            synchronized(procs) { procs.remove(name) }?.let { p ->
                 p.destroy()
                 if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly()
             }

@@ -1,12 +1,15 @@
 package org.obhod.app
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
+import android.view.ViewOutlineProvider
 import kotlin.math.sin
 
 /**
@@ -15,11 +18,32 @@ import kotlin.math.sin
  */
 class EmblemView(context: Context) : View(context) {
     var eyesOpen = false
-        set(v) { field = v; invalidate() }
+        set(v) {
+            if (field == v) return
+            field = v
+            // Глаза плавно открываются и закрываются
+            anim?.cancel()
+            anim = ValueAnimator.ofFloat(open, if (v) 1f else 0f).apply {
+                duration = 320
+                addUpdateListener { open = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        }
     var busy = false
         set(v) { field = v; startTime = System.currentTimeMillis(); invalidate() }
 
     private var startTime = 0L
+    private var open = 0f
+    private var anim: ValueAnimator? = null
+
+    init {
+        val r = 20 * resources.displayMetrics.density
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, r)
+        }
+        clipToOutline = true
+    }
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -45,12 +69,13 @@ class EmblemView(context: Context) : View(context) {
 
         val look = if (busy) sin((System.currentTimeMillis() - startTime) / 180.0).toFloat() else 0f
         for ((cx, cy) in listOf(530 to 423, 739 to 423)) {
-            if (eyesOpen || busy) {
+            val lid = if (busy) 1f else open
+            if (lid > 0.08f) {
                 paint.color = WHITE
-                canvas.drawOval(RectF((cx - 58) * s, (cy - 72) * s, (cx + 58) * s, (cy + 72) * s), paint)
+                canvas.drawOval(RectF((cx - 58) * s, (cy - 72 * lid) * s, (cx + 58) * s, (cy + 72 * lid) * s), paint)
                 paint.color = Color.BLACK
                 val px = cx + look * 18 + if (cx < W / 2) 6 else -6
-                canvas.drawCircle(px * s, cy * s, 34 * s, paint)
+                canvas.drawOval(RectF((px - 34) * s, (cy - 34 * lid) * s, (px + 34) * s, (cy + 34 * lid) * s), paint)
             } else {
                 paint.color = WHITE
                 paint.style = Paint.Style.STROKE
